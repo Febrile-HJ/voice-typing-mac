@@ -1,7 +1,7 @@
 #!/bin/bash
 # Joseph's Voice-Typing 맥 설치·업데이트 (터미널 한 줄, specs/002 FR-023)
 #   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Febrile-HJ/voice-typing-mac/main/install.sh)"
-# 1) Apple 실리콘·macOS 14 이상 확인  2) 새 판 정보와 비밀번호 걸린 DMG 받기, 크기·SHA-256 확인
+# 1) 칩(Apple 실리콘·인텔)·macOS 14 이상 확인  2) 새 판 정보와 비밀번호 걸린 DMG 받기, 크기·SHA-256 확인
 # 3) 조셉에게 받은 비밀번호로 열기  4) 조셉 인증서로 서명된 앱인지 확인  5) 켜진 앱 끄기, 옛 앱은 휴지통으로
 # 6) 새 앱 넣기, 비밀번호는 앱 안 업데이트용으로 남기기(앱이 켜질 때 암호화해 옮기고 지운다)  7) 켜기
 # 터미널로 받은 파일에는 macOS '인터넷에서 받음' 표시가 붙지 않아 차단 창이 뜨지 않는다.
@@ -17,7 +17,14 @@ say() { printf '%s\n' "$*"; }
 fail() { printf '\n설치하지 못했어요: %s\n' "$*" >&2; exit 1; }
 
 say "Joseph's Voice-Typing 설치"
-[[ "$(uname -m)" == "arm64" ]] || fail "Apple 실리콘(M 시리즈) 맥에서만 쓸 수 있어요."
+# 칩마다 다른 판을 받는다 (018-mac-intel). 터미널이 Rosetta 로 돌아도 Apple 실리콘이면 Apple 실리콘 판을 받는다.
+if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null)" == "1" ]]; then
+  MANIFEST="latest.json"
+elif [[ "$(uname -m)" == "x86_64" ]]; then
+  MANIFEST="latest-intel.json"
+else
+  fail "맥(Apple 실리콘 또는 인텔)에서만 쓸 수 있어요."
+fi
 major=$(sw_vers -productVersion | cut -d. -f1)
 (( major >= 14 )) || fail "macOS 14 이상이 필요해요 (지금 $(sw_vers -productVersion))."
 
@@ -27,7 +34,7 @@ trap cleanup EXIT
 mkdir -p "$WORK/mnt"
 
 say "1) 새 판 정보 받기"
-curl -fsSL "$BASE/latest.json" -o "$WORK/latest.json" || fail "새 판 정보를 받지 못했어요. 인터넷 연결을 확인해 주세요."
+curl -fsSL "$BASE/$MANIFEST" -o "$WORK/latest.json" || fail "새 판 정보를 받지 못했어요. 인터넷 연결을 확인해 주세요."
 VERSION=$(plutil -extract version raw -o - "$WORK/latest.json")
 URL=$(plutil -extract url raw -o - "$WORK/latest.json")
 SHA=$(plutil -extract sha256 raw -o - "$WORK/latest.json")
