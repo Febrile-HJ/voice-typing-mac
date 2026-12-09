@@ -3,7 +3,8 @@
 #   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Febrile-HJ/voice-typing-mac/main/install.sh)"
 # 1) 칩(Apple 실리콘·인텔)·macOS 14 이상 확인  2) 새 판 정보와 비밀번호 걸린 DMG 받기, 크기·SHA-256 확인
 # 3) 조셉에게 받은 비밀번호로 열기  4) 조셉 인증서로 서명된 앱인지 확인  5) 켜진 앱 끄기, 옛 앱은 휴지통으로
-# 6) 새 앱 넣기, 비밀번호는 앱 안 업데이트용으로 남기기(앱이 켜질 때 암호화해 옮기고 지운다)  7) 켜기
+# 6) 새 앱 넣기, 비밀번호는 앱 안 업데이트용으로 남기기(앱이 켜질 때 암호화해 옮기고 지운다)
+#    이 앱에 맞는 더 새 코드(약 2.4MB)가 나와 있으면 함께 받아 둔다. 앱이 켜질 때 조셉 인증서 서명을 확인하고 끼운다  7) 켜기
 # 터미널로 받은 파일에는 macOS '인터넷에서 받음' 표시가 붙지 않아 차단 창이 뜨지 않는다.
 set -euo pipefail
 REPO="Febrile-HJ/voice-typing-mac"
@@ -29,7 +30,7 @@ major=$(sw_vers -productVersion | cut -d. -f1)
 (( major >= 14 )) || fail "macOS 14 이상이 필요해요 (지금 $(sw_vers -productVersion))."
 
 WORK=$(mktemp -d)
-cleanup() { hdiutil detach -quiet "$WORK/mnt" 2>/dev/null || true; rm -rf "$WORK"; }
+cleanup() { hdiutil detach -quiet "$WORK/mnt" 2>/dev/null || true; hdiutil detach -quiet "$WORK/code" 2>/dev/null || true; rm -rf "$WORK"; }
 trap cleanup EXIT
 mkdir -p "$WORK/mnt"
 
@@ -91,6 +92,35 @@ fi
 mv "$WORK/Voice-Typing.app" "$TARGET"
 mkdir -p "$CONFIG"
 ( umask 077; printf '%s' "$PASSWORD" > "$CONFIG/.update-password" )  # 앱이 켜질 때 암호화해 옮기고 지운다
+
+# 앱 전체는 부품이 바뀔 때만 새로 나오고, 그 사이의 새 판은 작은 코드 꾸러미로 나온다. 방금 넣은 앱에 맞는 더 새 코드가
+# 있으면 받아 둔다. 받은 것은 앱이 켜질 때 서명을 확인한 뒤에만 쓴다. 여기서 받지 못해도 설치는 끝난 것이고,
+# 앱의 메뉴 막대 › 업데이트로 받을 수 있다.
+get_code() {
+  local body code_body code_version url sha size
+  body=$(defaults read "$TARGET/Contents/Info" VTBody 2>/dev/null) || return 0
+  curl -fsSL "$BASE/latest-code.json" -o "$WORK/code.json" 2>/dev/null || return 0
+  code_body=$(plutil -extract body raw -o - "$WORK/code.json" 2>/dev/null) || return 0
+  code_version=$(plutil -extract version raw -o - "$WORK/code.json" 2>/dev/null) || return 0
+  [[ "$code_body" == "$body" && "$code_version" != "$VERSION" && "$code_version" =~ ^[0-9]+(\.[0-9]+){1,3}$ ]] || return 0
+  url=$(plutil -extract url raw -o - "$WORK/code.json" 2>/dev/null) || return 0
+  sha=$(plutil -extract sha256 raw -o - "$WORK/code.json" 2>/dev/null) || return 0
+  size=$(plutil -extract size raw -o - "$WORK/code.json" 2>/dev/null) || return 0
+  # 받기 전용 저장소의 릴리스 주소만 받는다 (시험으로 VT_RELEASE_BASE 를 바꿨을 때는 그 자리의 것)
+  [[ -n "${VT_RELEASE_BASE:-}" || "$url" == "https://github.com/$REPO/releases/"* ]] || return 0
+  curl -fsSL "$url" -o "$WORK/code.dmg" 2>/dev/null || return 0
+  [[ "$(stat -f %z "$WORK/code.dmg")" == "$size" && "$(shasum -a 256 "$WORK/code.dmg" | cut -d' ' -f1)" == "$sha" ]] || return 0
+  mkdir -p "$WORK/code"
+  printf '%s' "$PASSWORD" | hdiutil attach -quiet -nobrowse -readonly -noautoopen -stdinpass \
+    -mountpoint "$WORK/code" "$WORK/code.dmg" 2>/dev/null || return 0
+  mkdir -p "$CONFIG/code"
+  if ( umask 077; cp "$WORK/code/Voice-Typing-code.vtb" "$CONFIG/code/next.vtb.tmp" ) 2>/dev/null \
+     && mv "$CONFIG/code/next.vtb.tmp" "$CONFIG/code/next.vtb"; then
+    say "   새 판 코드($code_version)도 받아 뒀어요"
+  fi
+  hdiutil detach -quiet "$WORK/code" 2>/dev/null || true
+}
+get_code || true
 unset PASSWORD
 
 if [[ -z "${VT_NO_LAUNCH:-}" ]]; then
